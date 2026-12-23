@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>UVB-76</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="4625 kHz">
+<meta name="theme-color" content="#050504">
+<meta property="og:title" content="UVB-76">
+<meta property="og:image" content="https://uvb76.de/still.jpg">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><circle cx='4.5' cy='4.5' r='4' fill='%23e01808'/></svg>">
+<style>
+html,body{margin:0;height:100%;background:#050504;overflow:hidden}
+#room{display:block;position:fixed;inset:0;width:100%;height:100%;padding:0;border:0;background:#050504 url(still.jpg) 50% 42%/cover;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+#room:focus-visible{outline:2px solid #c8482a;outline-offset:-4px}
+canvas{display:block;width:100%;height:100%;opacity:0;transition:opacity 1.6s}
+canvas.on{opacity:1}
+</style>
+</head>
+<body>
+<button id="room" aria-label="Ton einschalten" aria-pressed="false"><canvas id="c"></canvas></button>
+<script>
+{
+/* Buzzer: buzzer.mp3 als Schleife. Zähler: zählt jeden Seitenaufruf über einen freien Zählerdienst, ohne Cookies. */
+const ZAEHLER = 'https://abacus.jasoncameron.dev/hit/uvb76.de/besucher';
+
+const now = () => Date.now() / 1000, $ = i => document.getElementById(i), room = $('room'), cv = $('c');
+const calm = matchMedia('(prefers-reduced-motion:reduce)');
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+
+/* ============ Aufnahme: Schleife schneiden, Spektrum berechnen ============ */
+const ROWS = 12, BINS = 256, CYCLES = 5;      // Wasserfall-Zeilen pro Sekunde
+let L = 14.835, loop = null, table = null;
+const C = () => L / CYCLES;
+const decode = async url => new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 48000).decodeAudioData(await (await fetch(url)).arrayBuffer());
+function fft(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
+  for (let s = 2; s <= n; s <<= 1) { const a = -2 * Math.PI / s; for (let k = 0; k < s / 2; k++) { const c = Math.cos(a * k), d = Math.sin(a * k); for (let i = k; i < n; i += s) { const j = i + s / 2, x = re[j] * c - im[j] * d, y = re[j] * d + im[j] * c; re[j] = re[i] - x; im[j] = im[i] - y; re[i] += x; im[i] += y; } } }
+}
+function spectrum(x, at, sr) {
+  const n = 2048, re = new Float32Array(n), im = new Float32Array(n), o = new Uint8Array(BINS);
+  for (let i = 0; i < n; i++) re[i] = (x[at + i] || 0) * (.5 - .5 * Math.cos(2 * Math.PI * i / n));
+  fft(re, im);
+  for (let i = 0; i < BINS; i++) { const f = i / BINS * 4000 * n / sr, k = f | 0, m = Math.max(Math.hypot(re[k], im[k]), Math.hypot(re[k + 1], im[k + 1])); o[i] = clamp((20 * Math.log10(m / n * 4 + 1e-7) + 74) / 60, 0, 1) * 255; }
+  return o;
+}
+async function load() {
+  const b = await decode('buzzer.mp3'), sr = b.sampleRate, x = b.getChannelData(0);
+  const edge = t => { // genaues Ende eines Tons: steilster Abfall
+    const w = sr / 100 | 0, e = i => { let s = 1e-9; for (let k = 0; k < w; k++) s += x[i + k] ** 2; return s; };
+    let best = 1e9, at = 0; for (let i = (t - .12) * sr | 0; i < (t + .14) * sr; i += 24) { const r = e(i + w) / e(i); if (r < best) { best = r; at = i + w; } } return at;
+  };
+  const a = edge(.804), z = edge(15.639), n = z - a, y = new Float32Array(n), F = sr * .006 | 0;
+  for (let i = 0; i < n; i++) y[i] = x[a + i] * Math.min(1, i / F, (n - i) / F);
+  L = n / sr; loop = {y, sr};
+  table = Array.from({length: Math.floor(L * ROWS)}, (_, i) => spectrum(y, i / ROWS * sr | 0, sr));
+  fill();
+}
+
+const phase = t => t % L;
+
+/* ============ Ton ============ */
+let A = null;
+function on() {
+  const c = new (window.AudioContext || window.webkitAudioContext)(), out = c.createGain(); out.connect(c.destination);
+  const play = ({y, sr}, when, off, rep) => { const b = c.createBuffer(1, y.length, sr); b.copyToChannel(y, 0); const n = c.createBufferSource(); n.buffer = b; n.loop = rep; n.connect(out); n.start(when, off); };
+  c.resume(); out.gain.value = 0; out.gain.setTargetAtTime(1.7, c.currentTime, .08);
+  const s = c.currentTime + .08;
+  play(loop, s, phase(now() + .08), true);
+  A = {c, out};
+}
+function off() {
+  const a = A; A = null; if (!a) return;
+  a.out.gain.setTargetAtTime(0, a.c.currentTime, .05); setTimeout(() => a.c.close(), 400);
+}
+
+/* ============ Wasserfall-Daten ============ */
+const H = 128, wf = new Uint8Array(BINS * H); let head = 0, rowT = Math.floor(now() * ROWS), level = 0, dirty = true; const R = Math.random;
+function rowAt(k) {
+  const t = k / ROWS; if (!table) return new Uint8Array(BINS);
+  return table[Math.floor(phase(t) * ROWS) % table.length];
+}
+function put(r) { head = (head + 1) % H; wf.set(r, head * BINS); let s = 0; for (let i = 8; i < 90; i++) s += r[i]; level = s / 82 / 255; dirty = true; }
+function fill() { const k = Math.floor(now() * ROWS); for (let i = H; i--;) put(rowAt(k - i)); rowT = k; }
+
+/* ============ Bild (WebGL) ============ */
+const gl = cv.getContext('webgl', {alpha: false, antialias: false, powerPreference: 'low-power'});
+const FS = `precision highp float;
+uniform vec2 res,par,org;uniform float scl,t,lamp,mon,red,reel,rec,head,led,ny1,ny2,pwr;
+uniform float cnt;uniform sampler2D tC;uniform sampler2D tL,tM,tR,tW,tS,tD;
+float h(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x);}
+vec3 dec(vec3 c,float k){return pow(c,vec3(2.4))*k;}
+float rb(vec2 p,vec2 b,float r){p=abs(p)-b+r;return length(max(p,0.))+min(max(p.x,p.y),0.)-r;}
+vec3 fr(vec2 q,float f,float l){f=mod(f,12.);return texture2D(tS,vec2((mod(f,3.)*278.+clamp(q.x,1.,277.))/834.,((l*4.+floor(f/3.))*140.+clamp(q.y,1.,139.))/1680.)).rgb;}
+void main(){
+ vec2 f=vec2(gl_FragCoord.x,res.y-gl_FragCoord.y),p=org+f/scl,p0=p;
+ float d=texture2D(tD,p/1440.).r;p+=par*(d-.42);
+ vec2 u=p/1440.;vec3 l=texture2D(tL,u).rgb,m=texture2D(tM,u).rgb,r=texture2D(tR,u).rgb;
+ // Spulen
+ vec2 q=p-vec2(778.,704.);
+ float k=1.-smoothstep(63.,67.,min(length(p-vec2(847.8,773.5)),length(p-vec2(984.5,773.5))));
+ if(k>0.){float a=floor(reel),b=fract(reel);
+  l=mix(l,mix(fr(q,a,0.),fr(q,a+1.,0.),b),k);m=mix(m,mix(fr(q,a,1.),fr(q,a+1.,1.),b),k);r=mix(r,mix(fr(q,a,2.),fr(q,a+1.,2.),b),k);}
+ vec3 c=dec(l,KL)*vec3(1.,.74,.42)*1.7*lamp+dec(m,KM)*vec3(.30,1.,.52)*2.2*mon+dec(r,KR)*vec3(1.,.045,.018)*1.7*red;
+ // Zählwerk an der Wand
+ if(cnt>0.){vec2 z=p-vec2(815.,556.);float a=rb(z,vec2(80.,25.),4.);
+  c*=1.-cnt*.6*smoothstep(16.,0.,rb(z-vec2(3.,9.),vec2(78.,23.),6.));
+  vec3 L_=vec3(1.,.74,.42)*.42*lamp+vec3(.3,1.,.52)*.03*mon;
+  c=mix(c,pow(texture2D(tC,z/vec2(160.,50.)+.5).rgb,vec3(2.2))*L_*(1.05-z.y*.008),cnt*(1.-smoothstep(-.8,.6,a)));}
+ // Bildschirm
+ vec2 s=(p-vec2(506.5,840.5))/vec2(96.,75.);float e=rb(p-vec2(506.5,840.5),vec2(97.,76.),17.);
+ float in_=1.-smoothstep(-1.5,.8,e);
+ if(in_>0.){vec2 w=s*(1.+.055*dot(s.yx,s.yx));vec2 v=w*.47+.5;float o=step(0.,v.x)*step(v.x,1.)*step(0.,v.y)*step(v.y,1.);
+  float y=(head+.5-v.y*122.)/128.;float a=texture2D(tW,vec2(v.x*.99+.005,y)).r;float g=texture2D(tW,vec2(v.x+.008,y)).r*.5+texture2D(tW,vec2(v.x-.008,y)).r*.5;
+  a=pow(max(a*.85+g*.15-.16,0.)*1.19,2.3);
+  float line=.78+.22*sin(v.y*3.1416*122.*1.);float jit=.96+.04*sin(t*57.+v.y*9.);
+  vec3 ph=mix(vec3(.10,.72,.34),vec3(.75,1.,.82),clamp(a*1.1,0.,1.));
+  c+=in_*pwr*(o*ph*a*line*jit*1.35+vec3(.006,.034,.018)*(1.2-.5*dot(s,s)));}
+ c+=vec3(.12,.8,.38)*mon*.05*exp(-max(e,0.)/22.)*step(0.,e);
+ // Zeigerinstrumente
+ for(int i=0;i<2;i++){vec2 z=p-vec2(i==0?822.9:1005.,950.4);float b=1.-smoothstep(-1.,.6,rb(z,vec2(26.,16.5),2.));
+  if(b>0.){float ny=i==0?ny1:ny2;vec2 o=z-vec2(0.,20.);float rr=length(o),an=atan(o.x,-o.y),L_=.10+.10*lamp+.75*rec;
+   vec3 f_=vec3(1.,.72,.34)*L_*(.75-.018*abs(z.x))*(1.+z.y*.012);
+   float tk=smoothstep(1.,.3,abs(rr-29.))*step(abs(an),.72);f_*=1.-.75*tk;f_=mix(f_,vec3(.5,.03,.01)*L_,smoothstep(1.7,.8,abs(rr-31.))*step(.35,an)*step(an,.72));
+   float A_=mix(-.72,.72,ny);f_*=1.-.9*smoothstep(1.1,.3,abs(rr*sin(an-A_)))*step(rr,31.)*step(5.,rr);
+   c=mix(c,f_*.55,b);}}
+ // Lämpchen: Schalter am Monitor, Aufnahmetaste
+ float g=length(p-vec2(653.,879.));c+=vec3(1.,.16,.04)*led*(1.6*smoothstep(3.8,2.2,g)+.22*exp(-g/7.));
+ g=rb(p-vec2(952.,963.),vec2(7.,9.),2.);c+=vec3(1.,.05,.02)*rec*(.55*smoothstep(1.,-1.,g)+.12*exp(-max(g,0.)/9.));
+ // Lichtkegel, Staub, Schein
+ vec2 b=p-vec2(706.,322.);float co=smoothstep(1.,.35,abs(b.x)/(100.+b.y*.95))*smoothstep(0.,60.,b.y)*exp(-b.y/300.);
+ c+=vec3(1.,.72,.42)*lamp*(co*.016+.05*exp(-length(b*vec2(.7,1.))/75.));
+ for(int i=0;i<12;i++){float n=float(i);vec2 o=vec2(706.+(h(vec2(n,3.))-.5)*460.+26.*sin(t*.13+n*2.),380.+mod(h(vec2(n,9.))*560.+t*(3.+3.*h(vec2(n,5.))),560.));
+  c+=vec3(1.,.75,.45)*lamp*.10*co*3.*smoothstep(2.6,0.,length(p0-o)-.6*h(vec2(n,1.)))*(.5+.5*sin(t*.9+n*5.));}
+ b=p-vec2(1003.8,497.7);c+=vec3(1.,.05,.015)*red*.30*exp(-length(b)/80.);
+ vec2 ed=smoothstep(vec2(0.),vec2(70.),p0)*smoothstep(vec2(0.),vec2(70.),1440.-p0);c*=ed.y*ed.x;
+ vec2 vg=f/res-.5;c*=1.-.75*dot(vg,vg);
+ c=clamp(c*(2.51*c+.03)/(c*(2.43*c+.59)+.14),0.,1.);c=pow(c,vec3(1./2.2));
+ c+=(h(f+fract(t*7.13)*vec2(311.,173.))-.5)*.038;
+ gl_FragColor=vec4(c,1.);}`;
+/* Zählwerk: Ziffernrollen auf einer kleinen Zeichenfläche, wird im Bild beleuchtet */
+const cc = document.createElement('canvas'), k2 = cc.getContext('2d'); cc.width = 640; cc.height = 200;
+let count = null, rolled = -1;
+function drum(v) { // v = Zählerstand mit Nachkommateil für die drehende Rolle
+  const g = k2, n = Math.max(6, String(Math.ceil(v)).length), w = 560 / n;
+  g.fillStyle = '#7c8279'; g.fillRect(0, 0, 640, 200); g.fillStyle = '#a5aa9e'; g.fillRect(0, 0, 640, 7); g.fillStyle = '#4b504a'; g.fillRect(0, 191, 640, 9);
+  for (const [x, y] of [[20, 24], [620, 24], [20, 176], [620, 176]]) { g.fillStyle = '#3a3d38'; g.beginPath(); g.arc(x, y, 8, 0, 7); g.fill(); g.fillStyle = '#b9bcae'; g.beginPath(); g.arc(x - 1, y - 1, 5.5, 0, 7); g.fill(); }
+  g.fillStyle = '#0c0c0b'; g.fillRect(34, 34, 572, 132); g.textAlign = 'center'; g.textBaseline = 'middle';
+  let carry = v % 1, whole = Math.floor(v);
+  for (let i = n - 1; i >= 0; i--) {
+    const x = 40 + i * w, d = whole % 10, last = i === n - 1; whole = Math.floor(whole / 10);
+    g.save(); g.beginPath(); g.rect(x + 2, 38, w - 4, 124); g.clip();
+    g.fillStyle = last ? '#8e2a1c' : '#171716'; g.fillRect(x, 38, w, 124);
+    g.fillStyle = '#efe6cd'; g.font = `700 ${Math.min(112, w * 1.2)}px "Arial Narrow",Arial,sans-serif`;
+    g.fillText(d, x + w / 2, 105 - carry * 124); g.fillText((d + 1) % 10, x + w / 2, 229 - carry * 124); g.restore();
+    if (d !== 9) carry = 0;
+  }
+  const s = g.createLinearGradient(0, 34, 0, 166); s.addColorStop(0, '#000d'); s.addColorStop(.3, '#0000'); s.addColorStop(.7, '#0000'); s.addColorStop(1, '#000c'); g.fillStyle = s; g.fillRect(34, 34, 572, 132);
+}
+fetch(ZAEHLER).then(r => r.ok ? r.json() : Promise.reject(r.status)).then(j => { if (j.value > 0) { count = {to: j.value, at: performance.now() + 1800}; room.setAttribute('aria-description', j.value + ' Besuche'); } }).catch(() => {}); // Dienst weg: Zählwerk bleibt einfach unsichtbar
+let U = {}, ready = false;
+function init(imgs, k) {
+  const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(o)); return o; };
+  const P = gl.createProgram(); gl.attachShader(P, sh(gl.VERTEX_SHADER, 'attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}'));
+  gl.attachShader(P, sh(gl.FRAGMENT_SHADER, FS.replace('KL', k[0].toFixed(3)).replace('KM', k[1].toFixed(3)).replace('KR', k[2].toFixed(3)))); gl.linkProgram(P); gl.useProgram(P);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.bindAttribLocation(P, 0, 'a'); gl.vertexAttribPointer(gl.getAttribLocation(P, 'a'), 2, gl.FLOAT, false, 0, 0);
+  const n = gl.getProgramParameter(P, gl.ACTIVE_UNIFORMS); for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(P, i).name; U[a] = gl.getUniformLocation(P, a); }
+  const tex = (u, name, im) => { gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); const c = im ? gl.CLAMP_TO_EDGE : gl.REPEAT; gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, c); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); if (im) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, im); gl.uniform1i(U[name], u); };
+  ['tL', 'tM', 'tR', 'tS', 'tD'].forEach((n, i) => tex(i, n, imgs[i])); tex(5, 'tW', null); tex(6, 'tC', cc); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  ready = true; last = performance.now(); requestAnimationFrame(draw); cv.classList.add('on');
+}
+const S = {cnt: 0, lamp: 1, red: 0, rec: 0, spin: 0, reel: 0, n1: 0, n2: 0, mon: 0, px: 0, py: 0, tx: 0, ty: 0, next: 4, burst: 0, pwr: 0};
+let last = 0, view = {s: 1, x: 0, y: 0};
+function draw(ms) {
+  const dt = Math.min(.1, (ms - last) / 1000), T = now(), t = ms / 1000; last = ms;
+  const ease = (k, to, sp) => S[k] += (to - S[k]) * (1 - Math.exp(-dt * sp));
+  // Größe und Ausschnitt
+  const dpr = Math.min(devicePixelRatio || 1, 1.5), w = Math.round(cv.clientWidth * dpr), hh = Math.round(cv.clientHeight * dpr);
+  if (cv.width !== w || cv.height !== hh) { cv.width = w; cv.height = hh; gl.viewport(0, 0, w, hh); }
+  const s = Math.max(w / 1440, Math.min(hh / 1440, w / 715)), vw = w / s, vh = hh / s;
+  view = {s: s / dpr, x: clamp(722 - vw / 2, 0, 1440 - vw), y: vh > 1440 ? (1440 - vh) / 2 : clamp(645 - vh / 2, 0, 1440 - vh)};
+  // Wasserfall weiterschieben
+  const k = Math.floor(T * ROWS); if (table && k > rowT) { if (k - rowT > H) fill(); else while (rowT < k) { rowT++; put(rowAt(rowT)); } }
+  if (count) { const q = clamp((ms - count.at) / 900, 0, 1), v = count.to - 1 + q * q * (3 - 2 * q); if (v !== rolled) { drum(rolled = v); gl.activeTexture(gl.TEXTURE6); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, cc); } }
+  gl.activeTexture(gl.TEXTURE5); if (dirty) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, BINS, H, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, wf); dirty = false; }
+  const run = !!A, buzz = table && phase(T) % C() > C() - .93;
+  // Lampe: ruhig, mit seltenem Flackern; sackt ab, wenn der Buzzer zieht
+  if (t > S.next) { S.burst = t + .25 + R() * .6; S.next = t + 5 + R() * 14; }
+  let lamp = .94 + .025 * Math.sin(t * 2.1) + .02 * Math.sin(t * 5.7) - (buzz ? .10 : 0);
+  if (!calm.matches && t < S.burst) lamp *= Math.sin(t * 31) + Math.sin(t * 19.3) > .25 ? .32 : .85;
+  ease('lamp', lamp, 28); ease('mon', table ? .10 + 1.15 * level : .04, 14); ease('pwr', table ? 1 : .25, 1.5);
+  // Tonband läuft und Zeiger schlagen aus, solange der Ton an ist
+  ease('rec', run ? 1 : 0, 6); ease('spin', run ? 13.5 : 0, run ? 2.2 : 1.6); S.reel = (S.reel + S.spin * dt) % 12;
+  const v = run ? clamp((level - .30) * 2.4, .04, .92) : .02;
+  ease('cnt', count ? 1 : 0, 2.5);
+  ease('n1', v, 12); ease('n2', v * .88, 9);
+  const sway = calm.matches ? 0 : 1; ease('px', S.tx * sway, 3); ease('py', S.ty * sway, 3);
+  const f = (n, ...a) => gl['uniform' + a.length + 'f'](U[n], ...a);
+  f('res', w, hh); f('org', view.x, view.y); f('scl', s); f('t', calm.matches ? 5 : t % 4000); f('par', (S.px * 26 + sway * 5 * Math.sin(t * .23)), (S.py * 12 + sway * 2.5 * Math.sin(t * .31)));
+  f('cnt', S.cnt); f('lamp', S.lamp); f('mon', S.mon); f('red', S.red); f('rec', S.rec); f('reel', S.reel); f('pwr', S.pwr); f('ny1', S.n1); f('ny2', S.n2);
+  f('head', head + clamp(T * ROWS - rowT, 0, 1) - 1); f('led', A ? 1 : calm.matches ? .6 : .12 + .88 * (.5 + .5 * Math.sin(t * 3.2)));
+  gl.drawArrays(gl.TRIANGLES, 0, 3); requestAnimationFrame(draw);
+}
+const image = s => new Promise((r, j) => { const i = new Image; i.onload = () => r(i); i.onerror = j; i.src = s; });
+if (gl) Promise.all(['licht.jpg', 'monitor.jpg', 'rot.jpg', 'spulen.jpg', 'tiefe.jpg'].map(image)).then(i => init(i, [2.500,0.196,2.527])).catch(e => console.error(e));
+cv.addEventListener('webglcontextlost', () => location.reload());
+load().catch(e => console.error(e));
+
+/* ============ Bedienung: irgendwo klicken = Ton an/aus ============ */
+const toggle = () => { if (A) off(); else on(); room.setAttribute('aria-pressed', !!A); room.setAttribute('aria-label', A ? 'Ton ausschalten' : 'Ton einschalten'); };
+room.onclick = () => { if (table) toggle(); };
+addEventListener('pointermove', e => { if (e.pointerType === 'mouse') { S.tx = e.clientX / innerWidth - .5; S.ty = e.clientY / innerHeight - .5; } });
+}
+</script>
+</body>
+</html>
