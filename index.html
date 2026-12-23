@@ -21,9 +21,7 @@ canvas.on{opacity:1}
 <button id="room" aria-label="Ton einschalten" aria-pressed="false"><canvas id="c"></canvas></button>
 <script>
 {
-/* Buzzer: buzzer.mp3 als Schleife. Zähler: zählt jeden Seitenaufruf über einen freien Zählerdienst, ohne Cookies. */
-const ZAEHLER = 'https://abacus.jasoncameron.dev/hit/uvb76.de/besucher';
-
+/* Buzzer: buzzer.mp3 als Schleife */
 const now = () => Date.now() / 1000, $ = i => document.getElementById(i), room = $('room'), cv = $('c');
 const calm = matchMedia('(prefers-reduced-motion:reduce)');
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -88,7 +86,7 @@ function fill() { const k = Math.floor(now() * ROWS); for (let i = H; i--;) put(
 const gl = cv.getContext('webgl', {alpha: false, antialias: false, powerPreference: 'low-power'});
 const FS = `precision highp float;
 uniform vec2 res,par,org;uniform float scl,t,lamp,mon,red,reel,rec,head,led,ny1,ny2,pwr;
-uniform float cnt;uniform sampler2D tC;uniform sampler2D tL,tM,tR,tW,tS,tD;
+uniform sampler2D tL,tM,tR,tW,tS,tD;
 float h(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x);}
 vec3 dec(vec3 c,float k){return pow(c,vec3(2.4))*k;}
 float rb(vec2 p,vec2 b,float r){p=abs(p)-b+r;return length(max(p,0.))+min(max(p.x,p.y),0.)-r;}
@@ -103,11 +101,6 @@ void main(){
  if(k>0.){float a=floor(reel),b=fract(reel);
   l=mix(l,mix(fr(q,a,0.),fr(q,a+1.,0.),b),k);m=mix(m,mix(fr(q,a,1.),fr(q,a+1.,1.),b),k);r=mix(r,mix(fr(q,a,2.),fr(q,a+1.,2.),b),k);}
  vec3 c=dec(l,KL)*vec3(1.,.74,.42)*1.7*lamp+dec(m,KM)*vec3(.30,1.,.52)*2.2*mon+dec(r,KR)*vec3(1.,.045,.018)*1.7*red;
- // Zählwerk an der Wand
- if(cnt>0.){vec2 z=p-vec2(815.,556.);float a=rb(z,vec2(80.,25.),4.);
-  c*=1.-cnt*.6*smoothstep(16.,0.,rb(z-vec2(3.,9.),vec2(78.,23.),6.));
-  vec3 L_=vec3(1.,.74,.42)*.42*lamp+vec3(.3,1.,.52)*.03*mon;
-  c=mix(c,pow(texture2D(tC,z/vec2(160.,50.)+.5).rgb,vec3(2.2))*L_*(1.05-z.y*.008),cnt*(1.-smoothstep(-.8,.6,a)));}
  // Bildschirm
  vec2 s=(p-vec2(506.5,840.5))/vec2(96.,75.);float e=rb(p-vec2(506.5,840.5),vec2(97.,76.),17.);
  float in_=1.-smoothstep(-1.5,.8,e);
@@ -139,26 +132,6 @@ void main(){
  c=clamp(c*(2.51*c+.03)/(c*(2.43*c+.59)+.14),0.,1.);c=pow(c,vec3(1./2.2));
  c+=(h(f+fract(t*7.13)*vec2(311.,173.))-.5)*.038;
  gl_FragColor=vec4(c,1.);}`;
-/* Zählwerk: Ziffernrollen auf einer kleinen Zeichenfläche, wird im Bild beleuchtet */
-const cc = document.createElement('canvas'), k2 = cc.getContext('2d'); cc.width = 640; cc.height = 200;
-let count = null, rolled = -1;
-function drum(v) { // v = Zählerstand mit Nachkommateil für die drehende Rolle
-  const g = k2, n = Math.max(6, String(Math.ceil(v)).length), w = 560 / n;
-  g.fillStyle = '#7c8279'; g.fillRect(0, 0, 640, 200); g.fillStyle = '#a5aa9e'; g.fillRect(0, 0, 640, 7); g.fillStyle = '#4b504a'; g.fillRect(0, 191, 640, 9);
-  for (const [x, y] of [[20, 24], [620, 24], [20, 176], [620, 176]]) { g.fillStyle = '#3a3d38'; g.beginPath(); g.arc(x, y, 8, 0, 7); g.fill(); g.fillStyle = '#b9bcae'; g.beginPath(); g.arc(x - 1, y - 1, 5.5, 0, 7); g.fill(); }
-  g.fillStyle = '#0c0c0b'; g.fillRect(34, 34, 572, 132); g.textAlign = 'center'; g.textBaseline = 'middle';
-  let carry = v % 1, whole = Math.floor(v);
-  for (let i = n - 1; i >= 0; i--) {
-    const x = 40 + i * w, d = whole % 10, last = i === n - 1; whole = Math.floor(whole / 10);
-    g.save(); g.beginPath(); g.rect(x + 2, 38, w - 4, 124); g.clip();
-    g.fillStyle = last ? '#8e2a1c' : '#171716'; g.fillRect(x, 38, w, 124);
-    g.fillStyle = '#efe6cd'; g.font = `700 ${Math.min(112, w * 1.2)}px "Arial Narrow",Arial,sans-serif`;
-    g.fillText(d, x + w / 2, 105 - carry * 124); g.fillText((d + 1) % 10, x + w / 2, 229 - carry * 124); g.restore();
-    if (d !== 9) carry = 0;
-  }
-  const s = g.createLinearGradient(0, 34, 0, 166); s.addColorStop(0, '#000d'); s.addColorStop(.3, '#0000'); s.addColorStop(.7, '#0000'); s.addColorStop(1, '#000c'); g.fillStyle = s; g.fillRect(34, 34, 572, 132);
-}
-fetch(ZAEHLER).then(r => r.ok ? r.json() : Promise.reject(r.status)).then(j => { if (j.value > 0) { count = {to: j.value, at: performance.now() + 1800}; room.setAttribute('aria-description', j.value + ' Besuche'); } }).catch(() => {}); // Dienst weg: Zählwerk bleibt einfach unsichtbar
 let U = {}, ready = false;
 function init(imgs, k) {
   const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(o)); return o; };
@@ -167,10 +140,10 @@ function init(imgs, k) {
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.bindAttribLocation(P, 0, 'a'); gl.vertexAttribPointer(gl.getAttribLocation(P, 'a'), 2, gl.FLOAT, false, 0, 0);
   const n = gl.getProgramParameter(P, gl.ACTIVE_UNIFORMS); for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(P, i).name; U[a] = gl.getUniformLocation(P, a); }
   const tex = (u, name, im) => { gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); const c = im ? gl.CLAMP_TO_EDGE : gl.REPEAT; gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, c); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); if (im) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, im); gl.uniform1i(U[name], u); };
-  ['tL', 'tM', 'tR', 'tS', 'tD'].forEach((n, i) => tex(i, n, imgs[i])); tex(5, 'tW', null); tex(6, 'tC', cc); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  ['tL', 'tM', 'tR', 'tS', 'tD'].forEach((n, i) => tex(i, n, imgs[i])); tex(5, 'tW', null); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   ready = true; last = performance.now(); requestAnimationFrame(draw); cv.classList.add('on');
 }
-const S = {cnt: 0, lamp: 1, red: 0, rec: 0, spin: 0, reel: 0, n1: 0, n2: 0, mon: 0, px: 0, py: 0, tx: 0, ty: 0, next: 4, burst: 0, pwr: 0};
+const S = {lamp: 1, red: 0, rec: 0, spin: 0, reel: 0, n1: 0, n2: 0, mon: 0, px: 0, py: 0, tx: 0, ty: 0, next: 4, burst: 0, pwr: 0};
 let last = 0, view = {s: 1, x: 0, y: 0};
 function draw(ms) {
   const dt = Math.min(.1, (ms - last) / 1000), T = now(), t = ms / 1000; last = ms;
@@ -182,7 +155,6 @@ function draw(ms) {
   view = {s: s / dpr, x: clamp(722 - vw / 2, 0, 1440 - vw), y: vh > 1440 ? (1440 - vh) / 2 : clamp(645 - vh / 2, 0, 1440 - vh)};
   // Wasserfall weiterschieben
   const k = Math.floor(T * ROWS); if (table && k > rowT) { if (k - rowT > H) fill(); else while (rowT < k) { rowT++; put(rowAt(rowT)); } }
-  if (count) { const q = clamp((ms - count.at) / 900, 0, 1), v = count.to - 1 + q * q * (3 - 2 * q); if (v !== rolled) { drum(rolled = v); gl.activeTexture(gl.TEXTURE6); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, cc); } }
   gl.activeTexture(gl.TEXTURE5); if (dirty) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, BINS, H, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, wf); dirty = false; }
   const run = !!A, buzz = table && phase(T) % C() > C() - .93;
   // Lampe: ruhig, mit seltenem Flackern; sackt ab, wenn der Buzzer zieht
@@ -193,12 +165,11 @@ function draw(ms) {
   // Tonband läuft und Zeiger schlagen aus, solange der Ton an ist
   ease('rec', run ? 1 : 0, 6); ease('spin', run ? 13.5 : 0, run ? 2.2 : 1.6); S.reel = (S.reel + S.spin * dt) % 12;
   const v = run ? clamp((level - .30) * 2.4, .04, .92) : .02;
-  ease('cnt', count ? 1 : 0, 2.5);
   ease('n1', v, 12); ease('n2', v * .88, 9);
   const sway = calm.matches ? 0 : 1; ease('px', S.tx * sway, 3); ease('py', S.ty * sway, 3);
   const f = (n, ...a) => gl['uniform' + a.length + 'f'](U[n], ...a);
   f('res', w, hh); f('org', view.x, view.y); f('scl', s); f('t', calm.matches ? 5 : t % 4000); f('par', (S.px * 26 + sway * 5 * Math.sin(t * .23)), (S.py * 12 + sway * 2.5 * Math.sin(t * .31)));
-  f('cnt', S.cnt); f('lamp', S.lamp); f('mon', S.mon); f('red', S.red); f('rec', S.rec); f('reel', S.reel); f('pwr', S.pwr); f('ny1', S.n1); f('ny2', S.n2);
+  f('lamp', S.lamp); f('mon', S.mon); f('red', S.red); f('rec', S.rec); f('reel', S.reel); f('pwr', S.pwr); f('ny1', S.n1); f('ny2', S.n2);
   f('head', head + clamp(T * ROWS - rowT, 0, 1) - 1); f('led', A ? 1 : calm.matches ? .6 : .12 + .88 * (.5 + .5 * Math.sin(t * 3.2)));
   gl.drawArrays(gl.TRIANGLES, 0, 3); requestAnimationFrame(draw);
 }
